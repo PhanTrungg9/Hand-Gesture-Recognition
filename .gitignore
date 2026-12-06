@@ -133,3 +133,5 @@ dmypy.json
 .idea/
 
 .DS_Store
+model/hand_landmarker/
+*.keras
