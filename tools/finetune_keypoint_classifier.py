@@ -15,6 +15,10 @@ amount of data with the app, then fine-tune instead of training from scratch:
 The public dataset is mixed back in with a lower sample weight so the model
 does not forget the other classes.  Test/validation splits are made by
 ``session_id`` so frames from one recording do not leak into both sides.
+
+The bootstrap labels are not always correct.  Use ``--exclude-public-classes``
+to drop bad classes and ``--public-class-map`` to remap them before training,
+for example ``--public-class-map "0=b,5=a"``.
 """
 
 import argparse
@@ -67,6 +71,22 @@ def get_args():
     parser.add_argument("--learning-rate", type=float, default=2e-4)
     parser.add_argument("--personal-weight", type=float, default=1.0)
     parser.add_argument("--public-weight", type=float, default=0.25)
+    parser.add_argument(
+        "--exclude-public-classes",
+        default="",
+        help=(
+            "comma-separated labels or ids removed from the public CSV before "
+            "training, e.g. 'a,e' or '0,5' (useful for mislabelled bootstrap data)"
+        ),
+    )
+    parser.add_argument(
+        "--public-class-map",
+        default="",
+        help=(
+            "comma-separated old=new remaps applied to the public CSV, e.g. "
+            "'0=b,5=a' (old/new may be label names or ids)"
+        ),
+    )
     parser.add_argument("--test-size", type=float, default=0.2)
     parser.add_argument("--val-size", type=float, default=0.2)
     parser.add_argument("--seed", type=int, default=42)
@@ -123,6 +143,75 @@ def class_names_present(y, labels):
     return [labels[index] for index in present if 0 <= index < len(labels)]
 
 
+def resolve_class_token(token, labels):
+    """Resolve a class label or numeric id to its index."""
+    token = token.strip()
+    if not token:
+        return None
+    if token.lstrip("+-").isdigit():
+        index = int(token)
+        if 0 <= index < len(labels):
+            return index
+        raise ValueError(f"class id {index} is outside 0..{len(labels) - 1}")
+    folded = token.casefold()
+    for index, label in enumerate(labels):
+        if label.casefold() == folded:
+            return index
+    raise ValueError(f"unknown class {token!r}; valid labels: {', '.join(labels)}")
+
+
+def parse_class_list(text, labels):
+    classes = set()
+    for token in str(text or "").split(","):
+        index = resolve_class_token(token, labels)
+        if index is not None:
+            classes.add(index)
+    return classes
+
+
+def parse_class_map(text, labels):
+    remap = {}
+    for item in str(text or "").split(","):
+        if not item.strip():
+            continue
+        if "=" not in item:
+            raise ValueError(
+                f"invalid --public-class-map entry {item!r}; use old=new, e.g. 0=b"
+            )
+        old_text, new_text = item.split("=", 1)
+        old_index = resolve_class_token(old_text, labels)
+        new_index = resolve_class_token(new_text, labels)
+        if old_index is None or new_index is None:
+            raise ValueError(f"invalid --public-class-map entry {item!r}")
+        if old_index in remap and remap[old_index] != new_index:
+            raise ValueError(f"duplicate old class in --public-class-map: {old_text}")
+        remap[old_index] = new_index
+    return remap
+
+
+def simple_split_indices(count, test_size, val_size, seed):
+    """Random row split used only when personal data has <2 classes/sessions."""
+    if count < 3:
+        raise ValueError("Need at least 3 personal rows to split")
+    rng = np.random.default_rng(seed)
+    indices = np.arange(count)
+    rng.shuffle(indices)
+    n_test = max(1, int(round(count * test_size)))
+    n_val = max(1, int(round(count * val_size)))
+    if n_test + n_val >= count:
+        n_test = 1
+        n_val = 1
+    n_train = count - n_test - n_val
+    train_idx = indices[:n_train]
+    val_idx = indices[n_train : n_train + n_val]
+    test_idx = indices[n_train + n_val :]
+    return (
+        np.sort(train_idx),
+        np.sort(val_idx),
+        np.sort(test_idx),
+    )
+
+
 def main():
     args = get_args()
     model_dir = Path(args.model_dir)
@@ -160,7 +249,7 @@ def main():
     )
     print(f"Personal classes: {class_names_present(y_personal, labels)}")
 
-    X_public = y_public = None
+    X_public = y_public = groups_public = None
     if args.public and str(args.public).lower() != "none":
         public_path = Path(args.public)
         if not public_path.exists():
@@ -172,6 +261,41 @@ def main():
             raise SystemExit("Public data is empty or unreadable.")
         print(f"Public rows  : {len(y_public)}")
 
+        try:
+            excluded_ids = parse_class_list(args.exclude_public_classes, labels)
+            remap_ids = parse_class_map(args.public_class_map, labels)
+        except ValueError as exc:
+            raise SystemExit(str(exc)) from exc
+
+        if excluded_ids:
+            keep = ~np.isin(y_public, list(excluded_ids))
+            removed = int(np.sum(~keep))
+            X_public = X_public[keep]
+            y_public = y_public[keep]
+            groups_public = groups_public[keep]
+            names = ", ".join(labels[index] for index in sorted(excluded_ids))
+            print(f"Excluded public classes: {names} ({removed} rows removed)")
+
+        if remap_ids and len(y_public):
+            before = y_public.copy()
+            for old_index, new_index in remap_ids.items():
+                y_public[before == old_index] = new_index
+            changed = int(np.sum(before != y_public))
+            pairs = ", ".join(
+                f"{labels[old]}->{labels[new]}"
+                for old, new in sorted(remap_ids.items())
+            )
+            print(f"Remapped public classes: {pairs} ({changed} rows changed)")
+
+        if len(y_public) == 0:
+            print(
+                "WARNING: public CSV is empty after filtering; "
+                "training on personal data only."
+            )
+            X_public = y_public = groups_public = None
+        else:
+            print(f"Public rows after filtering: {len(y_public)}")
+
     if args.dry_run:
         print("\nDry run complete. No model was trained.")
         return
@@ -180,14 +304,31 @@ def main():
     np.random.seed(args.seed)
 
     indices = np.arange(len(y_personal))
-    train_idx, val_idx, test_idx, _, _, _ = split_dataset(
-        indices,
-        y_personal,
-        groups_personal,
-        test_size=args.test_size,
-        val_size=args.val_size,
-        seed=args.seed,
-    )
+    try:
+        train_idx, val_idx, test_idx, _, _, _ = split_dataset(
+            indices,
+            y_personal,
+            groups_personal,
+            test_size=args.test_size,
+            val_size=args.val_size,
+            seed=args.seed,
+        )
+    except ValueError as exc:
+        # A single-class or single-session personal set is valid when it is only
+        # used to add a new person's variant on top of the public dataset.
+        if len(np.unique(y_personal)) < 2 or len(np.unique(groups_personal)) < 3:
+            print(
+                "WARNING: personal data has fewer than 2 classes or 3 sessions; "
+                "falling back to a random row split for train/val/test."
+            )
+            train_idx, val_idx, test_idx = simple_split_indices(
+                len(y_personal),
+                test_size=args.test_size,
+                val_size=args.val_size,
+                seed=args.seed,
+            )
+        else:
+            raise SystemExit(str(exc)) from exc
     if len(np.unique(groups_personal)) < 3:
         print(
             "WARNING: fewer than 3 personal sessions; the split is inside one "
@@ -269,7 +410,7 @@ def main():
 
     def evaluate_split(X, y, name):
         if X is None or len(y) == 0:
-            return None, None
+            return None, None, None
         loss, accuracy = model.evaluate(X, y, verbose=0)
         probabilities = model.predict(X, verbose=0)
         report = classification_report(
@@ -280,12 +421,12 @@ def main():
             zero_division=0,
         )
         print(f"\n{name}: loss={loss:.4f} accuracy={accuracy:.4f}")
-        return float(accuracy), report
+        return float(loss), float(accuracy), report
 
-    personal_before, _ = evaluate_split(
+    personal_before_loss, personal_before, _ = evaluate_split(
         X_test_personal, y_test_personal, "Personal test (before fine-tune)"
     )
-    public_before, _ = evaluate_split(
+    public_before_loss, public_before, _ = evaluate_split(
         X_test_public, y_test_public, "Public test (before fine-tune)"
     )
 
@@ -335,10 +476,10 @@ def main():
     if keras_path.exists():
         model = tf.keras.models.load_model(keras_path)
 
-    personal_after, personal_report = evaluate_split(
+    personal_after_loss, personal_after, personal_report = evaluate_split(
         X_test_personal, y_test_personal, "Personal test (after fine-tune)"
     )
-    public_after, public_report = evaluate_split(
+    public_after_loss, public_after, public_report = evaluate_split(
         X_test_public, y_test_public, "Public test (after fine-tune)"
     )
 
@@ -386,6 +527,7 @@ def main():
             "input_mirrored": False,
             "trained_at": datetime.now().isoformat(timespec="seconds"),
             "test_accuracy": personal_after,
+            "test_loss": personal_after_loss,
             "dataset": "personal + public fine-tune",
             "dataset_format": "raw",
             "seed": args.seed,
@@ -397,11 +539,18 @@ def main():
                 "personal_sessions": int(len(np.unique(groups_personal))),
                 "personal_weight": args.personal_weight,
                 "public_weight": args.public_weight,
+                "public_rows": int(len(y_public)) if y_public is not None else 0,
+                "excluded_public_classes": args.exclude_public_classes,
+                "public_class_map": args.public_class_map,
                 "learning_rate": args.learning_rate,
                 "epochs": args.epochs,
+                "personal_test_loss_before": personal_before_loss,
                 "personal_test_before": personal_before,
+                "personal_test_loss_after": personal_after_loss,
                 "personal_test_after": personal_after,
+                "public_test_loss_before": public_before_loss,
                 "public_test_before": public_before,
+                "public_test_loss_after": public_after_loss,
                 "public_test_after": public_after,
             },
         }

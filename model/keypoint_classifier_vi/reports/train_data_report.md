@@ -114,13 +114,16 @@ cong ngón hoặc hướng cổ tay.
    khoảng cách lớn nhất khi dùng webcam thật.
 2. **Test rất nhỏ.** 179 khung gốc, 6–10 khung/lớp; kết quả từng lớp dao động
    mạnh.
-3. **Nhãn chưa đối chiếu bảng chữ chuẩn** (`labels_verified: false`). Ví dụ
-   chữ `a` trong dataset làm ngón cái chìa ra, còn hình bảng chữ lại gập ngón
-   cái ngang — người làm theo bảng có thể bị sai dù làm đúng.
+3. **Nhãn chưa đối chiếu bảng chữ chuẩn** (`labels_verified: false`). Kiểm tra
+   ngày 2026-12-10 phát hiện lớp `A` phần lớn là bàn tay mở (giống `B`), còn
+   lớp `E` là nắm tay ngón cái chìa ra (giống khẩu hình người dùng làm cho
+   `A`). Vì vậy chữ `a` thật dễ bị nhận thành `e`. Xem `docs/LABEL_AUDIT.md`.
 4. **Thiếu 2 lớp** `DẤU MŨ`, `DẤU MÓC`; model không thể dự đoán 2 lớp này.
 5. **Ảnh nguồn đã được augmentation sẵn** (Roboflow v3i). 2.224 ảnh nhưng chỉ
    khoảng 1.160 khung gốc độc lập.
-6. Chưa có dữ liệu tự thu (`data/raw/own`), nên chưa có kiểm chứng theo người.
+6. Dữ liệu tự thu hiện có 1 session `a` (243 dòng) ở
+   `data/raw/own/ban/20261210_202736/keypoint.csv`, chưa có session khác để
+   đánh giá thật.
 7. Nguồn CC BY 4.0 cần ghi công nếu phát hành lại model/dữ liệu.
 
 ## 7. Ưu tiên tiếp theo

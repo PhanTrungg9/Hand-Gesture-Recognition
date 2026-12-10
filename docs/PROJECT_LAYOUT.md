@@ -35,7 +35,7 @@ legacy. Cập nhật lần cuối: 2026-12-10.
 | `data/derived/` | CSV sinh ra — **không track**, xóa được |
 | `tests/` | Unit test |
 | `notebooks/legacy/` | Notebook cũ để tham khảo, không phải pipeline chính |
-| `docs/` | Tài liệu dự án, xem `docs/TRAINING.md` để tự train |
+| `docs/` | Tài liệu dự án: `TRAINING.md` để tự train, `LABEL_AUDIT.md` để xem lỗi nhãn A/E |
 
 ## 3. Quy ước khi thêm file
 

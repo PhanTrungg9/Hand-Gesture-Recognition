@@ -42,7 +42,7 @@
       "status": "approved",
       "label_map": "data/manifests/labels/label_map.ext_vsl_rf.csv",
       "derived": "data/derived/ext_vsl_rf/keypoint.csv",
-      "notes": "Vietnamese alphabet recordings from a single signer (23 letters A-Z + Đ, no diacritics). Two-handed frames were split into two samples, and YOLO boxes were used to ignore resting hands. Labels were not checked against an official VSL chart and the test split shares the signer, so accuracy does not measure person generalisation. Needs attribution if the dataset is redistributed."
+      "notes": "Vietnamese alphabet recordings from a single signer (23 letters A-Z + Đ, no diacritics). Two-handed frames were split into two samples, and YOLO boxes were used to ignore resting hands. Labels were not checked against an official VSL chart and the test split shares the signer, so accuracy does not measure person generalisation. Label audit 2026-12-10: class A images are mostly open/flat hands (VSL B), while class E images are mostly fists with the thumb out (the shape users often make for A). See docs/LABEL_AUDIT.md; other classes still need a full audit. Needs attribution if the dataset is redistributed."
     },
     {
       "id": "own",

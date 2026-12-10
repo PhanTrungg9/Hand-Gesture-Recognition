@@ -141,6 +141,9 @@ model/hand_landmarker/
 # Keep the VSL Keras model: fine-tuning starts from it.
 !model/keypoint_classifier_vi/keypoint_classifier.keras
 
+# Generated personal fine-tune outputs (data and model stay local)
+model/*_personal/
+
 # Local datasets: only data/manifests is tracked
 data/raw/
 data/derived/

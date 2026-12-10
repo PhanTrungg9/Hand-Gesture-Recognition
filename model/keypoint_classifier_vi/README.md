@@ -104,9 +104,15 @@ python tools/finetune_keypoint_classifier.py ^
 - Dữ liệu công khai được trộn lại với trọng số thấp (`--public-weight 0.25`)
   để model không quên các chữ còn lại.
 - Chia train/val/test theo `session_id`; cần ít nhất 3 session cá nhân để điểm
-  test không bị lạc quan.
+  test không bị lạc quan. Dữ liệu 1 lớp/1 session vẫn chạy được (công cụ tự
+  chuyển sang chia ngẫu nhiên và cảnh báo).
+- Nếu nhãn công khai sai, lọc hoặc đổi nhãn trước khi trộn:
+  `--exclude-public-classes "a,e"` hoặc `--public-class-map "0=b,5=a"`.
+  Xem `docs/LABEL_AUDIT.md`.
 - Metadata mới ghi lại điểm trước/sau fine-tune trong `finetune`.
 - Chạy thử: `python app.py --model-dir model/keypoint_classifier_vi_personal`.
+- Ví dụ đã chạy với 243 mẫu `a` hiện có: trước fine-tune 233/243 mẫu bị đoán
+  thành `e`; sau fine-tune 239/243 đoán đúng `a`.
 
 ## Nhận dữ liệu công khai (bootstrap)
 
@@ -182,7 +188,10 @@ Lưu ý quan trọng:
   square` (không nhân x theo aspect camera). App đọc field này để tính feature
   giống hệt lúc train; đừng xoá nó.
 * Nhãn lấy nguyên từ bộ công khai, chưa đối chiếu bảng chữ cái VSL chính thức
-  → `labels_verified: false` trong `data/manifests/sources.json`.
+  → `labels_verified: false` trong `data/manifests/sources.json`. Audit
+  2026-12-10 phát hiện lớp `A` phần lớn là bàn tay mở (giống `B`), còn lớp `E`
+  là nắm tay ngón cái chìa ra (giống khẩu hình người dùng làm cho `A`) — đây
+  là lý do chữ `a` dễ bị nhận thành `e`. Xem `docs/LABEL_AUDIT.md`.
 * Hai class `DẤU MŨ`, `DẤU MÓC` chưa có mẫu nên model **không thể** dự đoán.
 * Bộ ASL cũ (`ext_asl_v03`) vẫn còn trong manifest để tham khảo nhưng không
   còn dùng cho model VSL.

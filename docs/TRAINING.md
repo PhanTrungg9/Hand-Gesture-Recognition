@@ -39,6 +39,11 @@ Chỉ phải sửa khi:
 | Label map | `data/manifests/labels/label_map.ext_vsl_rf.csv` |
 | Ghi chú | Một người ký, nhãn chưa đối chiếu bảng chuẩn (`labels_verified: false`) |
 
+> **Cảnh báo nhãn:** đã kiểm tra bằng mắt ngày 2026-12-10. Lớp `A` phần lớn là
+> bàn tay mở (giống `B`), còn lớp `E` là nắm tay ngón cái chìa ra (giống khẩu
+> hình người dùng làm cho `A`). Đừng dùng nhãn `A/E/S` như chuẩn. Chi tiết và
+> cách lọc/đổi nhãn: `docs/LABEL_AUDIT.md`.
+
 Ảnh/zip gốc **không còn** trong repo; chỉ giữ landmark đã trích xuất. Muốn
 ingest lại phải tải lại archive theo URL trong
 `data/manifests/sources.json`.
@@ -59,7 +64,7 @@ ingest lại phải tải lại archive theo URL trong
 | ID | `own` |
 | Nguồn | `tools/collect_guided.py` hoặc app |
 | Vị trí | `data/raw/own/<person>/<session>/keypoint.csv` |
-| Hiện tại | Chưa có file nào |
+| Hiện tại | Có 1 session `a` (243 dòng) ở `data/raw/own/ban/20261210_202736/keypoint.csv` |
 | Vai trò | Nguồn chính để model nhận đúng tay người dùng |
 
 ### File train thực tế
@@ -159,4 +164,18 @@ python tools/finetune_keypoint_classifier.py ^
 ```
 
 Fine-tune ghi ra thư mục riêng, có metadata điểm trước/sau, không đụng model
-gốc. Xem thêm `model/keypoint_classifier_vi/README.md`.
+gốc. Nếu dữ liệu cá nhân chỉ có 1 lớp hoặc 1 session, công cụ vẫn chạy nhưng
+cảnh báo điểm test là lạc quan.
+
+Có thể lọc/đổi nhãn công khai nếu phát hiện lớp sai:
+
+```bash
+# bỏ lớp A, E công khai
+python tools/finetune_keypoint_classifier.py ... --exclude-public-classes "a,e"
+
+# đổi nhãn: 0 (bàn tay mở) -> b, 5 (nắm tay ngón cái chìa) -> a
+python tools/finetune_keypoint_classifier.py ... --public-class-map "0=b,5=a"
+```
+
+Xem `docs/LABEL_AUDIT.md` trước khi dùng các cờ này. Xem thêm
+`model/keypoint_classifier_vi/README.md`.
