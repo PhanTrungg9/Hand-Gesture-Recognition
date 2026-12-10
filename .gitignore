@@ -135,3 +135,7 @@ dmypy.json
 .DS_Store
 model/hand_landmarker/
 *.keras
+
+# Local datasets: only data/manifests is tracked
+data/raw/
+data/derived/

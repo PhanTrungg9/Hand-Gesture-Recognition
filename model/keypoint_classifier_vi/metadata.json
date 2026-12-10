@@ -1,0 +1,67 @@
+{
+  "model_name": "keypoint_classifier_vi",
+  "preprocess_version": 2,
+  "scale_mode": "palm",
+  "aspect_mode": "square",
+  "feature_dim": 42,
+  "num_classes": 25,
+  "labels": [
+    "a",
+    "b",
+    "c",
+    "d",
+    "đ",
+    "e",
+    "g",
+    "h",
+    "i",
+    "k",
+    "l",
+    "m",
+    "n",
+    "o",
+    "p",
+    "q",
+    "r",
+    "s",
+    "t",
+    "u",
+    "v",
+    "x",
+    "y",
+    "DẤU MŨ",
+    "DẤU MÓC"
+  ],
+  "canonical_hand": "right",
+  "input_mirrored": false,
+  "trained_at": "2026-12-10T17:48:16",
+  "test_accuracy": 0.9398906826972961,
+  "test_loss": 0.2768951952457428,
+  "dataset": "data\\derived\\dataset_vi\\keypoint.csv",
+  "dataset_format": "raw",
+  "seed": 42,
+  "sessions": 1160,
+  "handedness_counts": {
+    "Right": 1453,
+    "Left": 917
+  },
+  "hidden_units": [
+    128,
+    64
+  ],
+  "dropout": [
+    0.1,
+    0.2
+  ],
+  "augmentation": {
+    "copies": 6,
+    "rotation_deg": 25.0,
+    "aspect": 0.35,
+    "noise": 0.0,
+    "mirror": false
+  },
+  "missing_classes": [
+    "DẤU MŨ",
+    "DẤU MÓC"
+  ]
+}

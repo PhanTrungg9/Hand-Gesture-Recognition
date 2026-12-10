@@ -1,13 +1,6 @@
-# Runtime (webcam app)
+# Runtime only: enough to run the webcam app.
+# For dataset/training tools install requirements-train.txt instead.
 mediapipe>=0.10.30
 ai-edge-litert>=2.1
 numpy>=2.1
 opencv-python>=4.10
-
-# Training notebooks only
-tensorflow>=2.20
-scikit-learn
-pandas
-matplotlib
-seaborn
-jupyter

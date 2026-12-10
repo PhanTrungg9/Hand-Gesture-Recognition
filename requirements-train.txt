@@ -1,0 +1,10 @@
+# Offline training, dataset tools and notebooks.
+# Includes the runtime requirements.
+-r requirements.txt
+
+tensorflow>=2.20
+scikit-learn
+pandas
+matplotlib
+seaborn
+jupyter
