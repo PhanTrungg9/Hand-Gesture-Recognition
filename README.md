@@ -162,8 +162,14 @@ with `.venv313\Scripts\python.exe` for the tool commands.
 ```bash
 python tools/train_keypoint_classifier.py ^
   --model-dir model/keypoint_classifier_vi ^
+  --dataset data/derived/dataset_vi/keypoint.csv ^
   --format raw ^
-  --scale-mode palm
+  --scale-mode palm ^
+  --hidden-units 128,64 ^
+  --dropout 0.1,0.2 ^
+  --augment-copies 6 ^
+  --augment-rotation 25 ^
+  --augment-aspect 0.35
 ```
 
 The script:
@@ -172,14 +178,21 @@ The script:
 - applies the shared preprocessing (wrist translation, left-hand mirroring,
   palm-size scaling);
 - splits by `session_id` to avoid data leakage;
-- uses class weights, early stopping and a small MLP (`128 → 64` by default);
+- uses class weights, early stopping and a small MLP (`64 → 32` by default;
+  the current VSL model uses `128 → 64`);
 - exports float32 TFLite + Keras + `metadata.json` + reports.
+
+`--dataset` must point to the merged CSV. The default is
+`<model-dir>/keypoint.csv`, which does not exist for the VSL model. Training
+writes **into `--model-dir`**, so back up the current model or use a new
+`--model-dir` if you want to keep it. See `docs/TRAINING.md`.
 
 Dry run:
 
 ```bash
 python tools/train_keypoint_classifier.py ^
   --model-dir model/keypoint_classifier_vi ^
+  --dataset data/derived/dataset_vi/keypoint.csv ^
   --dry-run
 ```
 
@@ -222,10 +235,11 @@ data/
   derived/                    generated CSV (ignored)
 tests/                        unit tests
 notebooks/legacy/             old notebooks for reference only
-docs/                         project layout + cleanup notes
+docs/                         project layout, training guide, cleanup notes
 ```
 
-Chi tiết đầy đủ: `docs/PROJECT_LAYOUT.md`. Script CLI: `tools/README.md`.
+Chi tiết đầy đủ: `docs/PROJECT_LAYOUT.md`. Tự train: `docs/TRAINING.md`.
+Script CLI: `tools/README.md`.
 
 Run tests:
 

@@ -13,11 +13,20 @@ Legacy dataset format:
 
 Examples
 --------
-python tools/train_keypoint_classifier.py --model-dir model/keypoint_classifier_vi --dry-run
-python tools/train_keypoint_classifier.py --model-dir model/keypoint_classifier_vi
 python tools/train_keypoint_classifier.py --model-dir model/keypoint_classifier_vi \
+    --dataset data/derived/dataset_vi/keypoint.csv --dry-run
+
+python tools/train_keypoint_classifier.py --model-dir model/keypoint_classifier_vi \
+    --dataset data/derived/dataset_vi/keypoint.csv \
+    --hidden-units 128,64 --dropout 0.1,0.2 \
     --augment-copies 6 --augment-rotation 25 --augment-aspect 0.35
-python tools/train_keypoint_classifier.py --model-dir model/keypoint_classifier_vi --scale-mode max --augment-noise 0.01
+
+python tools/train_keypoint_classifier.py --model-dir model/keypoint_classifier_vi \
+    --dataset model/keypoint_classifier/keypoint.csv --format legacy \
+    --scale-mode max --augment-noise 0.01
+
+Outputs are written into ``--model-dir`` (Keras, TFLite, metadata, reports).
+The label CSV is only read, never overwritten.
 """
 
 import argparse
@@ -787,7 +796,7 @@ def main():
         metadata_scale_mode = "max"
 
     metadata = {
-        "model_name": "keypoint_classifier_vi",
+        "model_name": model_dir.name,
         "preprocess_version": preprocess_version,
         "scale_mode": metadata_scale_mode,
         "aspect_mode": args.aspect_mode if args.format == "raw" else "auto",
