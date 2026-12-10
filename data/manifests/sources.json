@@ -20,7 +20,7 @@
       "retention": "raw parquet deleted after landmark extraction; only derived CSV kept",
       "status": "approved",
       "label_map": "data/manifests/labels/label_map.ext_asl_v03.csv",
-      "notes": "ASL fingerspelling images used as an early bootstrap only. VSL handshapes were NOT verified and this source is superseded by ext_vsl_rf for the Vietnamese model. Do not redistribute the raw images; replace with self-collected VSL data before shipping."
+      "notes": "ASL fingerspelling images used as an early bootstrap only. VSL handshapes were NOT verified and this source is superseded by ext_vsl_rf for the Vietnamese model. Do not redistribute the raw images; replace with self-collected VSL data before shipping. Derived landmarks were deleted during cleanup; re-download the archive if ASL is ever needed."
     },
     {
       "id": "ext_vsl_rf",

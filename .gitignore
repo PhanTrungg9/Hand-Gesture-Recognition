@@ -103,7 +103,7 @@ celerybeat.pid
 
 # Environments
 .env
-.venv
+.venv*/
 env/
 venv/
 ENV/
@@ -128,14 +128,20 @@ dmypy.json
 # Pyre type checker
 .pyre/
 
-# bat
-*.bat
+# Editor / OS
 .idea/
-
 .DS_Store
+
+# Logs
+*.log
+
+# Runtime downloads and checkpoints
 model/hand_landmarker/
 *.keras
+# Keep the VSL Keras model: fine-tuning starts from it.
+!model/keypoint_classifier_vi/keypoint_classifier.keras
 
 # Local datasets: only data/manifests is tracked
 data/raw/
 data/derived/
+data/tmp/

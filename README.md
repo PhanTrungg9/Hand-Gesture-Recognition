@@ -38,7 +38,15 @@ letter only requires a new line + new samples.
 ## Quick start
 
 ```bash
+python -m pip install -r requirements.txt   # runtime only
 python app.py
+```
+
+`run.bat` creates `.venv313` and installs the runtime requirements on Windows.
+For training, notebooks and dataset tools:
+
+```bash
+python -m pip install -r requirements-train.txt
 ```
 
 The app automatically uses `model/keypoint_classifier_vi/` when its TFLite model
@@ -142,6 +150,12 @@ python tools/audit_dataset.py ^
 
 ## Training
 
+Install the training extras first:
+
+```bash
+python -m pip install -r requirements-train.txt
+```
+
 On Windows, if you use the `.venv313` created by `run.bat`, replace `python`
 with `.venv313\Scripts\python.exe` for the tool commands.
 
@@ -158,7 +172,7 @@ The script:
 - applies the shared preprocessing (wrist translation, left-hand mirroring,
   palm-size scaling);
 - splits by `session_id` to avoid data leakage;
-- uses class weights, early stopping and a small MLP (`64 → 32`);
+- uses class weights, early stopping and a small MLP (`128 → 64` by default);
 - exports float32 TFLite + Keras + `metadata.json` + reports.
 
 Dry run:
@@ -193,16 +207,25 @@ classifier.
 ## Project layout
 
 ```text
-core/                         shared pure-Python recognition logic
-  landmarks.py                raw landmarks + preprocessing
-  handedness.py               Left/Right resolution + debug heuristic
-  labels.py                   label/metadata loading
-  smoothing.py                optional temporal smoothing
-model/keypoint_classifier/    legacy 6-class model
-model/keypoint_classifier_vi/ Vietnamese labels + future model/dataset
-tools/                        audit, handedness check, training
+app.py                        webcam app entry point
+core/                         shared recognition logic (landmarks, handedness,
+                              labels, smoothing, console)
+utils/cvfpscalc.py            FPS counter
+model/
+  keypoint_classifier_vi/     active VSL model (TFLite + Keras + labels + metadata)
+  keypoint_classifier/        legacy 6-class model (frozen)
+  point_history_classifier/   legacy finger-gesture model (frozen)
+tools/                        data, train, fine-tune, collect, diagnostics
+data/
+  manifests/                  sources + label maps (tracked)
+  raw/                        self-collected data (ignored)
+  derived/                    generated CSV (ignored)
 tests/                        unit tests
+notebooks/legacy/             old notebooks for reference only
+docs/                         project layout + cleanup notes
 ```
+
+Chi tiết đầy đủ: `docs/PROJECT_LAYOUT.md`. Script CLI: `tools/README.md`.
 
 Run tests:
 

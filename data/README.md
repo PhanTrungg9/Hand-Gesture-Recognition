@@ -31,6 +31,13 @@ class_id, x0,y0, ..., x20,y20, handedness, session_id
 * `handedness` — `0 = Left`, `1 = Right`
 * `session_id` — nhóm để chia train/val/test (người, buổi, hoặc ảnh gốc)
 
+## Các thư mục hiện tại
+
+- `ext_vsl_rf/`: dữ liệu VSL đã ingest từ nguồn Roboflow (23 chữ).
+- `dataset_vi/`: bản gộp dùng để train model 25 lớp.
+- `ext_asl_v03/`: đã xóa phần derived vì không dùng cho VSL; chỉ còn manifest
+  và label map để tham chiếu. Tải lại archive nếu cần.
+
 ## Quy tắc
 
 1. Không sửa file trong `raw/`. Mọi biến đổi ghi ra `derived/`.
