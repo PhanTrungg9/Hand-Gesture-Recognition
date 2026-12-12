@@ -13,6 +13,8 @@ desktop (OpenCV) và web app React.
 - Web app: camera trực tiếp, upload ảnh, top-3 dự đoán, transcript, cài đặt
   ngưỡng/cửa sổ/API và modal xem mẫu ký hiệu.
 - Backend FastAPI dùng chung pipeline với app desktop.
+## Bảng kí tự 
+<img width="1351" height="1164" alt="bang_chu_cai_ky_hieu_da_sua (1)" src="https://github.com/user-attachments/assets/f33bebef-feab-4aad-9021-da44fd400e09" />
 
 ## 25 lớp của model
 
