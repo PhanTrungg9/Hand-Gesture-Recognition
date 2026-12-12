@@ -43,9 +43,9 @@
   "sessions": 1071,
   "missing_classes": [],
   "finetune": {
-    "base_model_dir": "F:\\Hand Gesture Recognition\\hand-gesture-recognition-mediapipe\\model\\keypoint_classifier_vi",
+    "base_model_dir": "model/keypoint_classifier_vi",
     "personal_files": [
-      "F:\\Hand Gesture Recognition\\hand-gesture-recognition-mediapipe\\data\\keypoint.csv"
+      "data/keypoint.csv"
     ],
     "personal_rows": 4936,
     "personal_sessions": 1075,

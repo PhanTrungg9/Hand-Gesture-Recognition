@@ -43,6 +43,16 @@ from tools.train_keypoint_classifier import (
     split_dataset,
 )
 
+
+def portable_path(path: Path) -> str:
+    """Return a repo-relative path when possible, for portable metadata."""
+    resolved = path.resolve()
+    try:
+        return resolved.relative_to(ROOT).as_posix()
+    except ValueError:
+        return str(resolved)
+
+
 configure_console()
 
 
@@ -539,8 +549,8 @@ def main():
             "seed": args.seed,
             "missing_classes": missing_classes,
             "finetune": {
-                "base_model_dir": str(model_dir),
-                "personal_files": [str(path) for path in personal_paths],
+                "base_model_dir": portable_path(model_dir),
+                "personal_files": [portable_path(path) for path in personal_paths],
                 "personal_rows": int(len(y_personal)),
                 "personal_sessions": int(len(np.unique(groups_personal))),
                 "personal_weight": args.personal_weight,

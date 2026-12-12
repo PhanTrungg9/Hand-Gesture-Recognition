@@ -152,3 +152,15 @@ data/keypoint.csv
 data/raw/
 data/derived/
 data/tmp/
+
+# Web frontend
+web/node_modules/
+web/dist/
+web/.env
+web/.env.local
+web/.env.*.local
+web/*.tsbuildinfo
+web/.vite/
+# The Python template above ignores lib/, but the web source uses src/lib/.
+!web/src/lib/
+!web/src/lib/**
