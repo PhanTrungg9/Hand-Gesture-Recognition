@@ -4,20 +4,17 @@
 
 Unlike the main app's manual logging mode, this script walks through the label
 file by itself: it shows the letter to perform, waits a moment, records a few
-samples, and moves on.  One pass over 25 classes takes a couple of minutes.
+samples, and moves on. One pass over 25 classes takes a couple of minutes.
 
     python tools/collect_guided.py --person ban --hand right
 
 Data is written in the same raw format as the app:
 
-    data/raw/own/<person>/<session>/keypoint.csv
+    data/keypoint.csv
 
-Then adapt the model to your hand:
+Then update the single active model:
 
-    python tools/finetune_keypoint_classifier.py ^
-        --model-dir model/keypoint_classifier_vi ^
-        --personal "data/raw/own/ban/*/keypoint.csv" ^
-        --output-dir model/keypoint_classifier_vi_personal
+    train.bat
 """
 
 import argparse
@@ -41,7 +38,6 @@ from core import (
     hud_text,
     load_labels,
     load_metadata,
-    pre_process_landmark,
     resolve_handedness,
 )
 
@@ -50,7 +46,9 @@ configure_console()
 
 def get_args():
     parser = argparse.ArgumentParser()
-    parser.add_argument("--person", required=True, help="folder name, e.g. ban")
+    parser.add_argument(
+        "--person", required=True, help="name used in the session id, e.g. ban"
+    )
     parser.add_argument(
         "--session", default=time.strftime("%Y%m%d_%H%M%S"), help="session id"
     )
@@ -59,7 +57,7 @@ def get_args():
         default="all",
         help="'all' or a comma-separated list of labels (e.g. a,đ,h,i,m,r,x)",
     )
-    parser.add_argument("--samples-per-class", type=int, default=15)
+    parser.add_argument("--samples-per-class", type=int, default=30)
     parser.add_argument(
         "--passes",
         type=int,
@@ -141,19 +139,12 @@ def main():
     model_dir = Path(args.model_dir)
     labels = load_labels(model_dir / "keypoint_classifier_label.csv")
     metadata = load_metadata(model_dir)
-    scale_mode = metadata.get("scale_mode", "palm")
     aspect_mode = str(metadata.get("aspect_mode", "square")).lower()
     aspect_ratio = 1.0 if aspect_mode == "square" else None
-    canonical_hand = str(metadata.get("canonical_hand", "right")).lower()
-    mirror_left = canonical_hand == "right"
-    legacy_geometry = canonical_hand == "none"
 
     class_indices = parse_classes(args.classes, labels)
     session_id = f"own_{args.person}_{args.session}"
-    output_path = Path(
-        args.output
-        or Path("data") / "raw" / "own" / args.person / args.session / "keypoint.csv"
-    )
+    output_path = Path(args.output or Path("data") / "keypoint.csv")
     output_path.parent.mkdir(parents=True, exist_ok=True)
 
     print(f"Labels     : {len(labels)}")
@@ -286,18 +277,10 @@ def main():
                             hand_landmarks,
                             aspect_ratio=aspect_ratio,
                         )
-                        features = pre_process_landmark(
-                            raw,
-                            is_left=(actual == "Left" and mirror_left),
-                            scale_mode=scale_mode,
-                            mirror_x=legacy_geometry,
-                        )
                         append_sample(
                             str(output_path),
-                            "raw",
                             class_index,
                             raw,
-                            features,
                             actual,
                             pass_session,
                         )
@@ -358,12 +341,7 @@ def main():
             )
     print()
     print("Next:")
-    print(
-        "  python tools/finetune_keypoint_classifier.py "
-        f"--model-dir {model_dir} "
-        f'--personal "data/raw/own/{args.person}/*/keypoint.csv" '
-        f"--output-dir {model_dir}_personal"
-    )
+    print("  train.bat")
 
 
 if __name__ == "__main__":

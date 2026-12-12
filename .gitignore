@@ -143,8 +143,12 @@ model/hand_landmarker/
 
 # Generated personal fine-tune outputs (data and model stay local)
 model/*_personal/
+model/keypoint_classifier_vi_next/
+model/keypoint_classifier_vi_notebook/
+model/keypoint_classifier_vi/reports/
 
-# Local datasets: only data/manifests is tracked
+# Local training data
+data/keypoint.csv
 data/raw/
 data/derived/
 data/tmp/

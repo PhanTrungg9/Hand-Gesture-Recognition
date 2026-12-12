@@ -9,8 +9,8 @@ amount of data with the app, then fine-tune instead of training from scratch:
 
     python tools/finetune_keypoint_classifier.py ^
         --model-dir model/keypoint_classifier_vi ^
-        --personal "data/raw/own/<person>/*/keypoint.csv" ^
-        --output-dir model/keypoint_classifier_vi_personal
+        --personal data/keypoint.csv ^
+        --output-dir model/keypoint_classifier_vi_next
 
 The public dataset is mixed back in with a lower sample weight so the model
 does not forget the other classes.  Test/validation splits are made by
@@ -61,8 +61,8 @@ def get_args():
     )
     parser.add_argument(
         "--public",
-        default="data/derived/dataset_vi/keypoint.csv",
-        help="public CSV used as a regularizer; pass 'none' to disable",
+        default="none",
+        help="optional extra CSV used as a regularizer; pass 'none' to disable",
     )
     parser.add_argument("--output-dir", default=None)
     parser.add_argument("--labels", default=None)
@@ -117,7 +117,6 @@ def load_many(paths, labels, scale_mode):
         X, y, file_groups, skipped, _, _, _ = load_dataset(
             path,
             labels,
-            dataset_format="raw",
             scale_mode=scale_mode,
             return_raw=True,
         )
@@ -215,7 +214,7 @@ def simple_split_indices(count, test_size, val_size, seed):
 def main():
     args = get_args()
     model_dir = Path(args.model_dir)
-    output_dir = Path(args.output_dir or f"{model_dir}_personal")
+    output_dir = Path(args.output_dir or f"{model_dir}_next")
     label_path = Path(args.labels or model_dir / "keypoint_classifier_label.csv")
     keras_source = model_dir / "keypoint_classifier.keras"
 
@@ -495,6 +494,13 @@ def main():
         save_confusion_matrix(
             y_test_public,
             np.argmax(model.predict(X_test_public, verbose=0), axis=1),
+            labels,
+            report_dir,
+        )
+    else:
+        save_confusion_matrix(
+            y_test_personal,
+            np.argmax(model.predict(X_test_personal, verbose=0), axis=1),
             labels,
             report_dir,
         )

@@ -34,34 +34,35 @@
   ],
   "canonical_hand": "right",
   "input_mirrored": false,
-  "trained_at": "2026-12-10T17:48:16",
-  "test_accuracy": 0.9398906826972961,
-  "test_loss": 0.2768951952457428,
-  "dataset": "data\\derived\\dataset_vi\\keypoint.csv",
+  "trained_at": "2026-12-12T13:01:41",
+  "test_accuracy": 0.9493087530136108,
+  "test_loss": 0.2094363570213318,
+  "dataset": "personal + public fine-tune",
   "dataset_format": "raw",
   "seed": 42,
-  "sessions": 1160,
-  "handedness_counts": {
-    "Right": 1453,
-    "Left": 917
-  },
-  "hidden_units": [
-    128,
-    64
-  ],
-  "dropout": [
-    0.1,
-    0.2
-  ],
-  "augmentation": {
-    "copies": 6,
-    "rotation_deg": 25.0,
-    "aspect": 0.35,
-    "noise": 0.0,
-    "mirror": false
-  },
-  "missing_classes": [
-    "DẤU MŨ",
-    "DẤU MÓC"
-  ]
+  "sessions": 1071,
+  "missing_classes": [],
+  "finetune": {
+    "base_model_dir": "F:\\Hand Gesture Recognition\\hand-gesture-recognition-mediapipe\\model\\keypoint_classifier_vi",
+    "personal_files": [
+      "F:\\Hand Gesture Recognition\\hand-gesture-recognition-mediapipe\\data\\keypoint.csv"
+    ],
+    "personal_rows": 4936,
+    "personal_sessions": 1075,
+    "personal_weight": 1.0,
+    "public_weight": 0.25,
+    "public_rows": 0,
+    "excluded_public_classes": "",
+    "public_class_map": "",
+    "learning_rate": 0.0002,
+    "epochs": 100,
+    "personal_test_loss_before": 0.2058921605348587,
+    "personal_test_before": 0.9470046162605286,
+    "personal_test_loss_after": 0.2094363570213318,
+    "personal_test_after": 0.9493087530136108,
+    "public_test_loss_before": null,
+    "public_test_before": null,
+    "public_test_loss_after": null,
+    "public_test_after": null
+  }
 }

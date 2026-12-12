@@ -1,18 +1,9 @@
-#!/usr/bin/env python
-# -*- coding: utf-8 -*-
-"""Real-time hand gesture recognition for the Vietnamese alphabet.
-
-Detection runs on the original (unmirrored) camera frame so that MediaPipe's
-Left/Right handedness is correct.  The frame is only flipped for display.
-"""
-
 import argparse
-import copy
 import csv
 import os
 import time
 import urllib.request
-from collections import Counter, deque
+from collections import deque
 
 import cv2 as cv
 import numpy as np
@@ -38,7 +29,7 @@ from core import (
     validate_label_count,
     validate_preprocess_version,
 )
-from model import KeyPointClassifier, PointHistoryClassifier
+from model import KeyPointClassifier
 from utils import CvFpsCalc
 
 configure_console()
@@ -49,9 +40,7 @@ HAND_MODEL_URL = (
     "hand_landmarker/hand_landmarker/float16/latest/"
     "hand_landmarker.task"
 )
-NEW_MODEL_DIR = "model/keypoint_classifier_vi"
-LEGACY_MODEL_DIR = "model/keypoint_classifier"
-POINT_HISTORY_DIR = "model/point_history_classifier"
+MODEL_DIR = "model/keypoint_classifier_vi"
 
 
 def ensure_model(path):
@@ -64,10 +53,8 @@ def ensure_model(path):
 
 
 def default_model_dir():
-    """Prefer the Vietnamese model when it has already been trained."""
-    if os.path.exists(os.path.join(NEW_MODEL_DIR, "keypoint_classifier.tflite")):
-        return NEW_MODEL_DIR
-    return LEGACY_MODEL_DIR
+    """Return the single active VSL model directory."""
+    return MODEL_DIR
 
 
 def get_args():
@@ -101,15 +88,25 @@ def get_args():
         "--model-dir",
         type=str,
         default=None,
-        help="directory containing keypoint_classifier.tflite + labels",
+        help=(
+            "directory containing keypoint_classifier.tflite + labels; "
+            "default: the single active VSL model"
+        ),
     )
     parser.add_argument("--labels", type=str, default=None)
-    parser.add_argument("--dataset", type=str, default=None)
     parser.add_argument(
-        "--dataset-format",
-        choices=["raw", "legacy"],
+        "--person",
+        type=str,
+        default="ban",
+        help="name used in the session id when logging samples",
+    )
+    parser.add_argument(
+        "--dataset",
+        type=str,
         default=None,
-        help="raw = landmarks + handedness + session_id; legacy = old preprocessed CSV",
+        help=(
+            "CSV used when logging samples; defaults to data/keypoint.csv"
+        ),
     )
     parser.add_argument(
         "--scale-mode",
@@ -122,11 +119,6 @@ def get_args():
         "--collect-only",
         action="store_true",
         help="run without a TFLite model; useful for collecting the first dataset",
-    )
-    parser.add_argument(
-        "--enable-point-history",
-        action="store_true",
-        help="show the legacy finger-gesture overlay (view only)",
     )
     parser.add_argument("--debug-handedness", action="store_true")
     parser.add_argument(
@@ -152,7 +144,12 @@ def get_args():
         help="which hand to write into the dataset (auto = highest handedness score)",
     )
     parser.add_argument("--conf-threshold", type=float, default=0.5)
-    parser.add_argument("--min-log-confidence", type=float, default=0.5)
+    parser.add_argument(
+        "--min-log-confidence",
+        type=float,
+        default=0.5,
+        help="(deprecated, ignored) samples are no longer filtered by model confidence",
+    )
     parser.add_argument("--min-handedness-score", type=float, default=0.5)
     parser.add_argument(
         "--smooth-window",
@@ -170,6 +167,26 @@ def get_args():
         type=int,
         default=3,
         help="when auto-record is on, write one sample every N frames",
+    )
+    parser.add_argument(
+        "--record-delay",
+        type=float,
+        default=1.0,
+        help="seconds to wait after pressing R before auto-record starts saving",
+    )
+    parser.add_argument(
+        "--steady-only",
+        action="store_true",
+        help=(
+            "auto-record only saves frames where the wrist is nearly still; "
+            "use for static signs only"
+        ),
+    )
+    parser.add_argument(
+        "--steady-threshold",
+        type=float,
+        default=0.05,
+        help="max wrist movement per frame, relative to palm size, for --steady-only",
     )
 
     return parser.parse_args()
@@ -195,27 +212,33 @@ def count_samples(dataset_path, num_labels):
 
 def append_sample(
     dataset_path,
-    dataset_format,
     class_id,
     raw_landmarks,
-    features,
     handedness_label,
     session_id,
 ):
+    """Append one raw 21x2 landmark sample with handedness and session id."""
     os.makedirs(os.path.dirname(dataset_path) or ".", exist_ok=True)
     with open(dataset_path, "a", newline="", encoding="utf-8") as file:
         writer = csv.writer(file)
-        if dataset_format == "raw":
-            writer.writerow(
-                [
-                    int(class_id),
-                    *flatten_landmarks(raw_landmarks),
-                    handedness_code(handedness_label),
-                    session_id,
-                ]
-            )
-        else:
-            writer.writerow([int(class_id), *features])
+        writer.writerow(
+            [
+                int(class_id),
+                *flatten_landmarks(raw_landmarks),
+                handedness_code(handedness_label),
+                session_id,
+            ]
+        )
+
+
+def wrist_motion(raw_landmarks, prev_wrist):
+    """Wrist displacement since the previous frame, relative to palm size."""
+    wrist = np.array(raw_landmarks[0], dtype=np.float32)
+    middle_mcp = np.array(raw_landmarks[9], dtype=np.float32)
+    palm = float(np.linalg.norm(middle_mcp - wrist)) + 1e-6
+    if prev_wrist is None:
+        return wrist, None
+    return wrist, float(np.linalg.norm(wrist - prev_wrist)) / palm
 
 
 def update_state(key, state, num_labels):
@@ -237,68 +260,44 @@ def update_state(key, state, num_labels):
         state["mode"] = 1
     elif key == 91:  # [
         state["label_id"] = (state["label_id"] - 1) % num_labels
+        state["auto_record"] = False  # avoid recording into the wrong label
     elif key == 93:  # ]
         state["label_id"] = (state["label_id"] + 1) % num_labels
+        state["auto_record"] = False
     elif 48 <= key <= 57:  # 0-9
         index = key - 48
         if index < num_labels:
             state["label_id"] = index
+            state["auto_record"] = False
     elif key == 32:  # space
         if state["mode"] == 1:
             state["capture_one"] = True
     elif key == 114:  # r
         if state["mode"] == 1:
             state["auto_record"] = not state["auto_record"]
+            state["auto_start"] = now
     elif key == 112:  # p
         print("Sample counts:", state["counts"])
 
     return state
 
 
-def load_point_history_bundle():
-    model_path = os.path.join(POINT_HISTORY_DIR, "point_history_classifier.tflite")
-    label_path = os.path.join(
-        POINT_HISTORY_DIR, "point_history_classifier_label.csv"
-    )
-    if not os.path.exists(model_path):
-        print("Point history model not found; overlay disabled.")
-        return None, []
-    classifier = PointHistoryClassifier(model_path=model_path)
-    labels = load_labels(label_path) if os.path.exists(label_path) else []
-    return classifier, labels
-
-
 def main():
     args = get_args()
 
     model_dir = os.path.normpath(args.model_dir or default_model_dir())
-    legacy_model_dir = os.path.normpath(LEGACY_MODEL_DIR)
     label_path = args.labels or os.path.join(
         model_dir, "keypoint_classifier_label.csv"
     )
     metadata = load_metadata(model_dir)
     validate_preprocess_version(metadata, PREPROCESS_VERSION)
-    default_scale_mode = "max" if model_dir == legacy_model_dir else "palm"
-    scale_mode = args.scale_mode or metadata.get("scale_mode", default_scale_mode)
-    default_canonical_hand = (
-        "none" if model_dir == legacy_model_dir else "right"
-    )
-    canonical_hand = metadata.get("canonical_hand", default_canonical_hand)
+    scale_mode = args.scale_mode or metadata.get("scale_mode", "palm")
+    canonical_hand = metadata.get("canonical_hand", "right")
     mirror_left = str(canonical_hand).lower() == "right"
-    dataset_path = args.dataset or os.path.join(model_dir, "keypoint.csv")
-    dataset_format = args.dataset_format or metadata.get("dataset_format") or (
-        "legacy" if model_dir == legacy_model_dir else "raw"
-    )
-    legacy_geometry = str(canonical_hand).lower() == "none"
-    default_aspect_mode = "auto" if model_dir == legacy_model_dir else "square"
-    aspect_mode = str(metadata.get("aspect_mode", default_aspect_mode)).lower()
+    aspect_mode = str(metadata.get("aspect_mode", "square")).lower()
     aspect_ratio = 1.0 if aspect_mode == "square" else None
-    if dataset_format == "legacy" and mirror_left:
-        print(
-            "WARNING: --dataset-format legacy is intended for the old model. "
-            "Use raw format for the Vietnamese model."
-        )
     session_id = args.session_id or time.strftime("%Y%m%d_%H%M%S")
+    dataset_path = args.dataset or os.path.join("data", "keypoint.csv")
 
     labels = load_labels(label_path)
     model_path = os.path.join(model_dir, "keypoint_classifier.tflite")
@@ -322,26 +321,25 @@ def main():
     print(f"Scale mode: {scale_mode}")
     print(f"Aspect mode: {aspect_mode}")
     print(f"Mirror L->R: {mirror_left}")
-    print(f"Legacy geom: {legacy_geometry}")
-    print(f"Dataset   : {dataset_path} ({dataset_format})")
+    print(f"Dataset   : {dataset_path}")
+    print(f"Person    : {args.person}")
     print(f"Session   : {session_id}")
     print(f"Smoothing : {args.smooth_window} frame(s)")
+    print(f"Rec delay : {args.record_delay:.1f}s")
+    print(f"Steady    : {'on' if args.steady_only else 'off'}")
     print(f"Mode      : {'collection-only' if collect_only else 'recognition'}")
     print("Keys: n=normal, k=log keypoint, [ ]=label, space=capture, r=auto, p=print counts")
-
-    point_history_classifier = None
-    point_history_labels = []
-    if args.enable_point_history:
-        point_history_classifier, point_history_labels = load_point_history_bundle()
 
     state = {
         "mode": 1 if collect_only else 0,
         "label_id": 0,
         "auto_record": False,
+        "auto_start": 0.0,
         "capture_one": False,
         "counts": count_samples(dataset_path, len(labels)),
         "last_save_time": 0.0,
         "toggle_times": {},
+        "prev_wrist": {},
     }
 
     # Camera preparation ###################################################
@@ -371,15 +369,6 @@ def main():
     # FPS Measurement ######################################################
     cvFpsCalc = CvFpsCalc(buffer_len=10)
 
-    history_length = 16
-    point_histories = {
-        "Left": deque(maxlen=history_length),
-        "Right": deque(maxlen=history_length),
-    }
-    finger_gesture_histories = {
-        "Left": deque(maxlen=history_length),
-        "Right": deque(maxlen=history_length),
-    }
     smooth_length = max(1, args.smooth_window)
     prediction_histories = {
         "Left": deque(maxlen=smooth_length),
@@ -441,6 +430,8 @@ def main():
         capture_requested = bool(state["capture_one"])
         capture_target_present = False
         seen_hands = set()
+        now = time.monotonic()
+        record_ready = now - state.get("auto_start", 0.0) >= args.record_delay
 
         if hand_items:
             for hand_index, (hand_landmarks, handedness) in enumerate(hand_items):
@@ -471,8 +462,15 @@ def main():
                     raw_landmarks,
                     is_left=(actual_hand == "Left" and mirror_left),
                     scale_mode=scale_mode,
-                    mirror_x=legacy_geometry,
                 )
+
+                # Wrist motion for the steady-only filter.
+                wrist, motion = wrist_motion(
+                    raw_landmarks, state["prev_wrist"].get(actual_hand)
+                )
+                state["prev_wrist"][actual_hand] = wrist
+                is_steady = motion is not None and motion < args.steady_threshold
+
                 if classifier is None:
                     class_id = -1
                     confidence = 1.0
@@ -502,62 +500,26 @@ def main():
                 if state["mode"] == 1 and is_log_target:
                     if (
                         state["auto_record"]
+                        and record_ready
+                        and (is_steady or not args.steady_only)
                         and frame_count % max(1, args.log_every) == 0
                     ):
                         should_log = True
                     if capture_requested:
                         should_log = True
 
-                if should_log:
-                    if (
-                        confidence >= args.min_log_confidence
-                        and handedness_score >= args.min_handedness_score
-                    ):
-                        append_sample(
-                            dataset_path,
-                            dataset_format,
-                            state["label_id"],
-                            raw_landmarks,
-                            features,
-                            actual_hand,
-                            session_id,
-                        )
-                        state["counts"][state["label_id"]] += 1
-                        state["last_save_time"] = time.monotonic()
-
-                finger_gesture_text = ""
-                finger_text_y = 60 + hand_index * 28
-                if (
-                    args.enable_point_history
-                    and point_history_classifier is not None
-                ):
-                    history = point_histories[actual_hand]
-                    index_tip = calc_landmark_pixels(
-                        width,
-                        height,
-                        [hand_landmarks[8]],
-                        mirror_x=not args.detect_mirrored,
-                    )[0]
-                    history.append(index_tip)
-                    pre_processed_history = pre_process_point_history(
-                        display_image, history
+                # No filtering by model confidence: it belongs to the predicted
+                # class, not to the label being recorded.
+                if should_log and handedness_score >= args.min_handedness_score:
+                    append_sample(
+                        dataset_path,
+                        state["label_id"],
+                        raw_landmarks,
+                        actual_hand,
+                        session_id,
                     )
-                    if len(pre_processed_history) == history_length * 2:
-                        finger_gesture_id = point_history_classifier(
-                            pre_processed_history
-                        )
-                        finger_gesture_histories[actual_hand].append(
-                            finger_gesture_id
-                        )
-                        most_common = Counter(
-                            finger_gesture_histories[actual_hand]
-                        ).most_common()
-                        if most_common and 0 <= most_common[0][0] < len(
-                            point_history_labels
-                        ):
-                            finger_gesture_text = point_history_labels[
-                                most_common[0][0]
-                            ]
+                    state["counts"][state["label_id"]] += 1
+                    state["last_save_time"] = time.monotonic()
 
                 pixel_landmarks = calc_landmark_pixels(
                     width,
@@ -624,28 +586,19 @@ def main():
                     actual_hand,
                     display_label,
                     display_confidence,
-                    finger_gesture_text,
                     debug_text,
-                    finger_text_y,
                 )
-        else:
-            if args.enable_point_history:
-                for history in point_histories.values():
-                    history.append([0, 0])
 
-        # Drop stale votes as soon as a hand leaves the frame.
+        # Drop stale votes and wrist history as soon as a hand leaves the frame.
         for hand_name, history in prediction_histories.items():
             if hand_name not in seen_hands:
                 history.clear()
+                state["prev_wrist"].pop(hand_name, None)
 
         # A pending Space capture is consumed only when the selected log hand
         # was actually present in this frame.
         if capture_requested and capture_target_present:
             state["capture_one"] = False
-
-        if args.enable_point_history:
-            for history in point_histories.values():
-                display_image = draw_point_history(display_image, history)
 
         display_image = draw_info(
             display_image,
@@ -653,8 +606,8 @@ def main():
             state,
             labels,
             session_id,
-            args.enable_point_history,
             collect_only,
+            record_delay=args.record_delay,
         )
 
         cv.imshow("Hand Gesture Recognition", display_image)
@@ -664,221 +617,35 @@ def main():
     cv.destroyAllWindows()
 
 
-def pre_process_point_history(image, point_history):
-    image_width, image_height = image.shape[1], image.shape[0]
-
-    temp_point_history = copy.deepcopy(point_history)
-    if not temp_point_history:
-        return []
-
-    # Convert to relative coordinates
-    base_x, base_y = 0, 0
-    for index, point in enumerate(temp_point_history):
-        if index == 0:
-            base_x, base_y = point[0], point[1]
-
-        temp_point_history[index][0] = (
-            temp_point_history[index][0] - base_x
-        ) / image_width
-        temp_point_history[index][1] = (
-            temp_point_history[index][1] - base_y
-        ) / image_height
-
-    # Convert to a one-dimensional list
-    return [
-        value
-        for point in temp_point_history
-        for value in point
-    ]
+HAND_CONNECTIONS = [
+    (2, 3), (3, 4),                    # thumb
+    (5, 6), (6, 7), (7, 8),            # index
+    (9, 10), (10, 11), (11, 12),       # middle
+    (13, 14), (14, 15), (15, 16),      # ring
+    (17, 18), (18, 19), (19, 20),      # little
+    (0, 1), (1, 2), (2, 5), (5, 9),    # palm
+    (9, 13), (13, 17), (17, 0),
+]
+FINGERTIPS = {4, 8, 12, 16, 20}
 
 
 def draw_landmarks(image, landmark_point):
     if len(landmark_point) > 0:
-        # Thumb
-        cv.line(image, tuple(landmark_point[2]), tuple(landmark_point[3]), (0, 0, 0), 6)
-        cv.line(
-            image, tuple(landmark_point[2]), tuple(landmark_point[3]), (255, 255, 255), 2
-        )
-        cv.line(image, tuple(landmark_point[3]), tuple(landmark_point[4]), (0, 0, 0), 6)
-        cv.line(
-            image, tuple(landmark_point[3]), tuple(landmark_point[4]), (255, 255, 255), 2
-        )
-
-        # Index finger
-        cv.line(image, tuple(landmark_point[5]), tuple(landmark_point[6]), (0, 0, 0), 6)
-        cv.line(
-            image, tuple(landmark_point[5]), tuple(landmark_point[6]), (255, 255, 255), 2
-        )
-        cv.line(image, tuple(landmark_point[6]), tuple(landmark_point[7]), (0, 0, 0), 6)
-        cv.line(
-            image, tuple(landmark_point[6]), tuple(landmark_point[7]), (255, 255, 255), 2
-        )
-        cv.line(image, tuple(landmark_point[7]), tuple(landmark_point[8]), (0, 0, 0), 6)
-        cv.line(
-            image, tuple(landmark_point[7]), tuple(landmark_point[8]), (255, 255, 255), 2
-        )
-
-        # Middle finger
-        cv.line(
-            image, tuple(landmark_point[9]), tuple(landmark_point[10]), (0, 0, 0), 6
-        )
-        cv.line(
-            image, tuple(landmark_point[9]), tuple(landmark_point[10]), (255, 255, 255), 2
-        )
-        cv.line(
-            image, tuple(landmark_point[10]), tuple(landmark_point[11]), (0, 0, 0), 6
-        )
-        cv.line(
-            image, tuple(landmark_point[10]), tuple(landmark_point[11]), (255, 255, 255), 2
-        )
-        cv.line(
-            image, tuple(landmark_point[11]), tuple(landmark_point[12]), (0, 0, 0), 6
-        )
-        cv.line(
-            image, tuple(landmark_point[11]), tuple(landmark_point[12]), (255, 255, 255), 2
-        )
-
-        # Ring finger
-        cv.line(
-            image, tuple(landmark_point[13]), tuple(landmark_point[14]), (0, 0, 0), 6
-        )
-        cv.line(
-            image, tuple(landmark_point[13]), tuple(landmark_point[14]), (255, 255, 255), 2
-        )
-        cv.line(
-            image, tuple(landmark_point[14]), tuple(landmark_point[15]), (0, 0, 0), 6
-        )
-        cv.line(
-            image, tuple(landmark_point[14]), tuple(landmark_point[15]), (255, 255, 255), 2
-        )
-        cv.line(
-            image, tuple(landmark_point[15]), tuple(landmark_point[16]), (0, 0, 0), 6
-        )
-        cv.line(
-            image, tuple(landmark_point[15]), tuple(landmark_point[16]), (255, 255, 255), 2
-        )
-
-        # Little finger
-        cv.line(
-            image, tuple(landmark_point[17]), tuple(landmark_point[18]), (0, 0, 0), 6
-        )
-        cv.line(
-            image, tuple(landmark_point[17]), tuple(landmark_point[18]), (255, 255, 255), 2
-        )
-        cv.line(
-            image, tuple(landmark_point[18]), tuple(landmark_point[19]), (0, 0, 0), 6
-        )
-        cv.line(
-            image, tuple(landmark_point[18]), tuple(landmark_point[19]), (255, 255, 255), 2
-        )
-        cv.line(
-            image, tuple(landmark_point[19]), tuple(landmark_point[20]), (0, 0, 0), 6
-        )
-        cv.line(
-            image, tuple(landmark_point[19]), tuple(landmark_point[20]), (255, 255, 255), 2
-        )
-
-        # Palm
-        cv.line(image, tuple(landmark_point[0]), tuple(landmark_point[1]), (0, 0, 0), 6)
-        cv.line(
-            image, tuple(landmark_point[0]), tuple(landmark_point[1]), (255, 255, 255), 2
-        )
-        cv.line(image, tuple(landmark_point[1]), tuple(landmark_point[2]), (0, 0, 0), 6)
-        cv.line(
-            image, tuple(landmark_point[1]), tuple(landmark_point[2]), (255, 255, 255), 2
-        )
-        cv.line(image, tuple(landmark_point[2]), tuple(landmark_point[5]), (0, 0, 0), 6)
-        cv.line(
-            image, tuple(landmark_point[2]), tuple(landmark_point[5]), (255, 255, 255), 2
-        )
-        cv.line(image, tuple(landmark_point[5]), tuple(landmark_point[9]), (0, 0, 0), 6)
-        cv.line(
-            image, tuple(landmark_point[5]), tuple(landmark_point[9]), (255, 255, 255), 2
-        )
-        cv.line(
-            image, tuple(landmark_point[9]), tuple(landmark_point[13]), (0, 0, 0), 6
-        )
-        cv.line(
-            image, tuple(landmark_point[9]), tuple(landmark_point[13]), (255, 255, 255), 2
-        )
-        cv.line(
-            image, tuple(landmark_point[13]), tuple(landmark_point[17]), (0, 0, 0), 6
-        )
-        cv.line(
-            image, tuple(landmark_point[13]), tuple(landmark_point[17]), (255, 255, 255), 2
-        )
-        cv.line(
-            image, tuple(landmark_point[17]), tuple(landmark_point[0]), (0, 0, 0), 6
-        )
-        cv.line(
-            image, tuple(landmark_point[17]), tuple(landmark_point[0]), (255, 255, 255), 2
-        )
+        for start, end in HAND_CONNECTIONS:
+            cv.line(
+                image, tuple(landmark_point[start]), tuple(landmark_point[end]),
+                (0, 0, 0), 6,
+            )
+            cv.line(
+                image, tuple(landmark_point[start]), tuple(landmark_point[end]),
+                (255, 255, 255), 2,
+            )
 
     # Key Points
     for index, landmark in enumerate(landmark_point):
-        if index == 0:
-            cv.circle(image, (landmark[0], landmark[1]), 5, (255, 255, 255), -1)
-            cv.circle(image, (landmark[0], landmark[1]), 5, (0, 0, 0), 1)
-        if index == 1:
-            cv.circle(image, (landmark[0], landmark[1]), 5, (255, 255, 255), -1)
-            cv.circle(image, (landmark[0], landmark[1]), 5, (0, 0, 0), 1)
-        if index == 2:
-            cv.circle(image, (landmark[0], landmark[1]), 5, (255, 255, 255), -1)
-            cv.circle(image, (landmark[0], landmark[1]), 5, (0, 0, 0), 1)
-        if index == 3:
-            cv.circle(image, (landmark[0], landmark[1]), 5, (255, 255, 255), -1)
-            cv.circle(image, (landmark[0], landmark[1]), 5, (0, 0, 0), 1)
-        if index == 4:
-            cv.circle(image, (landmark[0], landmark[1]), 8, (255, 255, 255), -1)
-            cv.circle(image, (landmark[0], landmark[1]), 8, (0, 0, 0), 1)
-        if index == 5:
-            cv.circle(image, (landmark[0], landmark[1]), 5, (255, 255, 255), -1)
-            cv.circle(image, (landmark[0], landmark[1]), 5, (0, 0, 0), 1)
-        if index == 6:
-            cv.circle(image, (landmark[0], landmark[1]), 5, (255, 255, 255), -1)
-            cv.circle(image, (landmark[0], landmark[1]), 5, (0, 0, 0), 1)
-        if index == 7:
-            cv.circle(image, (landmark[0], landmark[1]), 5, (255, 255, 255), -1)
-            cv.circle(image, (landmark[0], landmark[1]), 5, (0, 0, 0), 1)
-        if index == 8:
-            cv.circle(image, (landmark[0], landmark[1]), 8, (255, 255, 255), -1)
-            cv.circle(image, (landmark[0], landmark[1]), 8, (0, 0, 0), 1)
-        if index == 9:
-            cv.circle(image, (landmark[0], landmark[1]), 5, (255, 255, 255), -1)
-            cv.circle(image, (landmark[0], landmark[1]), 5, (0, 0, 0), 1)
-        if index == 10:
-            cv.circle(image, (landmark[0], landmark[1]), 5, (255, 255, 255), -1)
-            cv.circle(image, (landmark[0], landmark[1]), 5, (0, 0, 0), 1)
-        if index == 11:
-            cv.circle(image, (landmark[0], landmark[1]), 5, (255, 255, 255), -1)
-            cv.circle(image, (landmark[0], landmark[1]), 5, (0, 0, 0), 1)
-        if index == 12:
-            cv.circle(image, (landmark[0], landmark[1]), 8, (255, 255, 255), -1)
-            cv.circle(image, (landmark[0], landmark[1]), 8, (0, 0, 0), 1)
-        if index == 13:
-            cv.circle(image, (landmark[0], landmark[1]), 5, (255, 255, 255), -1)
-            cv.circle(image, (landmark[0], landmark[1]), 5, (0, 0, 0), 1)
-        if index == 14:
-            cv.circle(image, (landmark[0], landmark[1]), 5, (255, 255, 255), -1)
-            cv.circle(image, (landmark[0], landmark[1]), 5, (0, 0, 0), 1)
-        if index == 15:
-            cv.circle(image, (landmark[0], landmark[1]), 5, (255, 255, 255), -1)
-            cv.circle(image, (landmark[0], landmark[1]), 5, (0, 0, 0), 1)
-        if index == 16:
-            cv.circle(image, (landmark[0], landmark[1]), 8, (255, 255, 255), -1)
-            cv.circle(image, (landmark[0], landmark[1]), 8, (0, 0, 0), 1)
-        if index == 17:
-            cv.circle(image, (landmark[0], landmark[1]), 5, (255, 255, 255), -1)
-            cv.circle(image, (landmark[0], landmark[1]), 5, (0, 0, 0), 1)
-        if index == 18:
-            cv.circle(image, (landmark[0], landmark[1]), 5, (255, 255, 255), -1)
-            cv.circle(image, (landmark[0], landmark[1]), 5, (0, 0, 0), 1)
-        if index == 19:
-            cv.circle(image, (landmark[0], landmark[1]), 5, (255, 255, 255), -1)
-            cv.circle(image, (landmark[0], landmark[1]), 5, (0, 0, 0), 1)
-        if index == 20:
-            cv.circle(image, (landmark[0], landmark[1]), 8, (255, 255, 255), -1)
-            cv.circle(image, (landmark[0], landmark[1]), 8, (0, 0, 0), 1)
+        radius = 8 if index in FINGERTIPS else 5
+        cv.circle(image, (landmark[0], landmark[1]), radius, (255, 255, 255), -1)
+        cv.circle(image, (landmark[0], landmark[1]), radius, (0, 0, 0), 1)
 
     return image
 
@@ -901,9 +668,7 @@ def draw_info_text(
     handedness,
     hand_sign_text,
     confidence,
-    finger_gesture_text="",
     debug_text="",
-    finger_text_y=60,
 ):
     cv.rectangle(
         image,
@@ -940,42 +705,6 @@ def draw_info_text(
             cv.LINE_AA,
         )
 
-    if finger_gesture_text:
-        text = "Finger Gesture:" + finger_gesture_text
-        cv.putText(
-            image,
-            text,
-            (10, finger_text_y),
-            cv.FONT_HERSHEY_SIMPLEX,
-            0.8,
-            (0, 0, 0),
-            4,
-            cv.LINE_AA,
-        )
-        cv.putText(
-            image,
-            text,
-            (10, finger_text_y),
-            cv.FONT_HERSHEY_SIMPLEX,
-            0.8,
-            (255, 255, 255),
-            2,
-            cv.LINE_AA,
-        )
-
-    return image
-
-
-def draw_point_history(image, point_history):
-    for index, point in enumerate(point_history):
-        if point[0] != 0 and point[1] != 0:
-            cv.circle(
-                image,
-                (point[0], point[1]),
-                1 + int(index / 2),
-                (152, 251, 152),
-                2,
-            )
     return image
 
 
@@ -985,8 +714,8 @@ def draw_info(
     state,
     labels,
     session_id,
-    point_history_enabled,
     collect_only=False,
+    record_delay=0.0,
 ):
     cv.putText(
         image,
@@ -1071,13 +800,22 @@ def draw_info(
             cv.LINE_AA,
         )
         if state["auto_record"]:
+            remaining = record_delay - (
+                time.monotonic() - state.get("auto_start", 0.0)
+            )
+            if remaining > 0:
+                rec_text = f"GET READY {remaining:.1f}s"
+                rec_color = (0, 200, 255)
+            else:
+                rec_text = "AUTO REC"
+                rec_color = (0, 0, 255)
             cv.putText(
                 image,
-                "AUTO REC",
+                rec_text,
                 (10, 190),
                 cv.FONT_HERSHEY_SIMPLEX,
                 0.6,
-                (0, 0, 255),
+                rec_color,
                 2,
                 cv.LINE_AA,
             )
@@ -1092,19 +830,6 @@ def draw_info(
                 2,
                 cv.LINE_AA,
             )
-
-    if point_history_enabled:
-        y = 240 if state["mode"] == 1 else 115
-        cv.putText(
-            image,
-            "POINT HISTORY: ON (view only)",
-            (10, y),
-            cv.FONT_HERSHEY_SIMPLEX,
-            0.5,
-            (152, 251, 152),
-            1,
-            cv.LINE_AA,
-        )
 
     return image
 

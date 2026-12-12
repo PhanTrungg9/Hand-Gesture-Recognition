@@ -2,10 +2,10 @@
 # -*- coding: utf-8 -*-
 """Audit a keypoint dataset before training.
 
-Examples
---------
-python tools/audit_dataset.py --dataset model/keypoint_classifier_vi/keypoint.csv --labels model/keypoint_classifier_vi/keypoint_classifier_label.csv --format raw
-python tools/audit_dataset.py --dataset model/keypoint_classifier/keypoint.csv --labels model/keypoint_classifier/keypoint_classifier_label.csv --format legacy
+Example
+-------
+python tools/audit_dataset.py --dataset data/keypoint.csv \
+    --labels model/keypoint_classifier_vi/keypoint_classifier_label.csv
 """
 
 import argparse
@@ -34,7 +34,6 @@ def get_args():
     parser = argparse.ArgumentParser()
     parser.add_argument("--dataset", required=True)
     parser.add_argument("--labels", required=True)
-    parser.add_argument("--format", choices=["raw", "legacy"], default="raw")
     parser.add_argument("--min-per-class", type=int, default=10)
     return parser.parse_args()
 
@@ -93,28 +92,24 @@ def main():
 
             counts[class_id] += 1
 
-            if args.format == "raw":
-                if len(row) >= 1 + FEATURE_DIM + 1:
-                    hand = parse_handedness_code(row[1 + FEATURE_DIM])
-                    if hand == "Unknown":
-                        errors.append(
-                            f"line {line_number}: invalid handedness "
-                            f"{row[1 + FEATURE_DIM]!r}"
-                        )
-                    else:
-                        hand_counts[hand] += 1
+            if len(row) >= 1 + FEATURE_DIM + 1:
+                hand = parse_handedness_code(row[1 + FEATURE_DIM])
+                if hand == "Unknown":
+                    errors.append(
+                        f"line {line_number}: invalid handedness "
+                        f"{row[1 + FEATURE_DIM]!r}"
+                    )
                 else:
-                    hand_counts["Unknown"] += 1
-
-                if len(row) >= 1 + FEATURE_DIM + 2:
-                    session_counts[row[1 + FEATURE_DIM + 1]] += 1
-                else:
-                    session_counts["<none>"] += 1
+                    hand_counts[hand] += 1
             else:
-                session_counts["<legacy>"] += 1
+                hand_counts["Unknown"] += 1
+
+            if len(row) >= 1 + FEATURE_DIM + 2:
+                session_counts[row[1 + FEATURE_DIM + 1]] += 1
+            else:
+                session_counts["<none>"] += 1
 
     print(f"Dataset : {dataset_path}")
-    print(f"Format  : {args.format}")
     print(f"Labels  : {len(labels)}")
     print(f"Rows    : {total_rows}")
     print(f"Columns : {dict(sorted(column_counts.items()))}")
@@ -135,12 +130,11 @@ def main():
         print(f"  {index:3d}  {label:20s} {count:6d}{suffix}")
 
     print()
-    if args.format == "raw":
-        print(f"Handedness: {dict(hand_counts)}")
-        print(f"Sessions  : {len(session_counts)}")
-        for session, count in sorted(session_counts.items()):
-            print(f"  {session}: {count}")
-        print()
+    print(f"Handedness: {dict(hand_counts)}")
+    print(f"Sessions  : {len(session_counts)}")
+    for session, count in sorted(session_counts.items()):
+        print(f"  {session}: {count}")
+    print()
 
     if missing:
         print(f"WARNING: missing classes: {missing}")

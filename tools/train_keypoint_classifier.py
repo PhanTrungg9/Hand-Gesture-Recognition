@@ -5,25 +5,18 @@
 The number of classes is taken from the label file, so there is no hard-coded
 ``NUM_CLASSES`` anymore.
 
-Raw dataset format (new):
+Raw dataset format:
     class_id, x0, y0, ..., x20, y20, handedness, session_id
-
-Legacy dataset format:
-    class_id, 42 preprocessed features
 
 Examples
 --------
 python tools/train_keypoint_classifier.py --model-dir model/keypoint_classifier_vi \
-    --dataset data/derived/dataset_vi/keypoint.csv --dry-run
+    --dataset data/keypoint.csv --dry-run
 
 python tools/train_keypoint_classifier.py --model-dir model/keypoint_classifier_vi \
-    --dataset data/derived/dataset_vi/keypoint.csv \
+    --dataset data/keypoint.csv \
     --hidden-units 128,64 --dropout 0.1,0.2 \
     --augment-copies 6 --augment-rotation 25 --augment-aspect 0.35
-
-python tools/train_keypoint_classifier.py --model-dir model/keypoint_classifier_vi \
-    --dataset model/keypoint_classifier/keypoint.csv --format legacy \
-    --scale-mode max --augment-noise 0.01
 
 Outputs are written into ``--model-dir`` (Keras, TFLite, metadata, reports).
 The label CSV is only read, never overwritten.
@@ -67,7 +60,6 @@ def get_args():
     )
     parser.add_argument("--dataset", default=None)
     parser.add_argument("--labels", default=None)
-    parser.add_argument("--format", choices=["raw", "legacy"], default="raw")
     parser.add_argument("--scale-mode", choices=["palm", "max"], default="palm")
     parser.add_argument("--epochs", type=int, default=1000)
     parser.add_argument("--batch-size", type=int, default=32)
@@ -132,8 +124,8 @@ def parse_float_list(values, line_number):
     return parsed
 
 
-def load_dataset(dataset_path, labels, dataset_format, scale_mode, return_raw=False):
-    """Load a dataset CSV into feature vectors.
+def load_dataset(dataset_path, labels, scale_mode, return_raw=False):
+    """Load a raw dataset CSV into feature vectors.
 
     With ``return_raw=True`` the raw 21x2 landmarks and left-hand flags are
     returned as well, so the trainer can augment geometry before
@@ -173,32 +165,27 @@ def load_dataset(dataset_path, labels, dataset_format, scale_mode, return_raw=Fa
             values = parse_float_list(row[1:1 + FEATURE_DIM], line_number)
             group = "unknown"
 
-            if dataset_format == "raw":
-                hand_label = "Right"
-                if len(row) >= 1 + FEATURE_DIM + 1:
-                    hand_label = parse_handedness_code(row[1 + FEATURE_DIM])
-                    if hand_label == "Unknown":
-                        skipped.append(
-                            f"line {line_number}: invalid handedness "
-                            f"{row[1 + FEATURE_DIM]!r}"
-                        )
-                        continue
-                hand_counter[hand_label] += 1
-                landmarks = [
-                    [values[index], values[index + 1]]
-                    for index in range(0, FEATURE_DIM, 2)
-                ]
-                features = pre_process_landmark(
-                    landmarks,
-                    is_left=(hand_label == "Left"),
-                    scale_mode=scale_mode,
-                )
-                if len(row) >= 1 + FEATURE_DIM + 2:
-                    group = row[1 + FEATURE_DIM + 1] or "unknown"
-            else:
-                features = values
-                group = "legacy"
-                hand_counter["<legacy>"] += 1
+            hand_label = "Right"
+            if len(row) >= 1 + FEATURE_DIM + 1:
+                hand_label = parse_handedness_code(row[1 + FEATURE_DIM])
+                if hand_label == "Unknown":
+                    skipped.append(
+                        f"line {line_number}: invalid handedness "
+                        f"{row[1 + FEATURE_DIM]!r}"
+                    )
+                    continue
+            hand_counter[hand_label] += 1
+            landmarks = [
+                [values[index], values[index + 1]]
+                for index in range(0, FEATURE_DIM, 2)
+            ]
+            features = pre_process_landmark(
+                landmarks,
+                is_left=(hand_label == "Left"),
+                scale_mode=scale_mode,
+            )
+            if len(row) >= 1 + FEATURE_DIM + 2:
+                group = row[1 + FEATURE_DIM + 1] or "unknown"
 
             if len(features) != FEATURE_DIM:
                 skipped.append(
@@ -209,9 +196,8 @@ def load_dataset(dataset_path, labels, dataset_format, scale_mode, return_raw=Fa
             X.append(features)
             y.append(class_id)
             groups.append(str(group))
-            if dataset_format == "raw":
-                raw_landmarks.append(landmarks)
-                is_left_flags.append(hand_label == "Left")
+            raw_landmarks.append(landmarks)
+            is_left_flags.append(hand_label == "Left")
 
     if return_raw:
         raw_array = (
@@ -597,7 +583,6 @@ def main():
 
     print(f"Dataset : {dataset_path}")
     print(f"Labels  : {label_path} ({len(labels)} classes)")
-    print(f"Format  : {args.format}")
     print(f"Scale   : {args.scale_mode}")
     print(f"Aspect  : {args.aspect_mode}")
     print()
@@ -605,7 +590,6 @@ def main():
     X, y, groups, skipped, hand_counter, raw, is_left = load_dataset(
         dataset_path,
         labels,
-        dataset_format=args.format,
         scale_mode=args.scale_mode,
         return_raw=True,
     )
@@ -786,30 +770,21 @@ def main():
     print(f"Keras  : {keras_path}")
     print(f"TFLite : {tflite_path} ({len(tflite_model)} bytes)")
 
-    if args.format == "raw":
-        preprocess_version = PREPROCESS_VERSION
-        metadata_scale_mode = args.scale_mode
-    else:
-        # Legacy CSV already contains preprocessed features from the old app,
-        # which used max(abs) scaling.
-        preprocess_version = 1
-        metadata_scale_mode = "max"
-
     metadata = {
         "model_name": model_dir.name,
-        "preprocess_version": preprocess_version,
-        "scale_mode": metadata_scale_mode,
-        "aspect_mode": args.aspect_mode if args.format == "raw" else "auto",
+        "preprocess_version": PREPROCESS_VERSION,
+        "scale_mode": args.scale_mode,
+        "aspect_mode": args.aspect_mode,
         "feature_dim": FEATURE_DIM,
         "num_classes": len(labels),
         "labels": labels,
-        "canonical_hand": "right" if args.format == "raw" else "none",
+        "canonical_hand": "right",
         "input_mirrored": False,
         "trained_at": datetime.now().isoformat(timespec="seconds"),
         "test_accuracy": float(test_accuracy),
         "test_loss": float(test_loss),
         "dataset": str(dataset_path),
-        "dataset_format": args.format,
+        "dataset_format": "raw",
         "seed": args.seed,
         "sessions": int(len(set(groups))),
         "handedness_counts": dict(hand_counter),

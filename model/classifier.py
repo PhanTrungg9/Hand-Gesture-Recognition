@@ -1,27 +1,30 @@
 #!/usr/bin/env python
 # -*- coding: utf-8 -*-
+"""Thin wrapper around the current Vietnamese keypoint TFLite model."""
+
 import numpy as np
 
 try:  # LiteRT: bản kế nhiệm của tf.lite
     from ai_edge_litert.interpreter import Interpreter
 except ImportError:  # dự phòng nếu chưa cài
     import tensorflow as tf
+
     Interpreter = tf.lite.Interpreter
 
 
-class KeyPointClassifier(object):
-    """Thin wrapper around the keypoint TFLite model.
+class KeyPointClassifier:
+    """Run one 42-feature landmark vector through a float32 TFLite model.
 
-    ``__call__`` keeps the old behaviour by default (returns only the class id)
-    and can additionally return the confidence::
+    ``__call__`` keeps the old convenience behaviour (returns only the class
+    id) and can additionally return the confidence::
 
-        class_id = classifier(landmarks)
-        class_id, confidence = classifier(landmarks, return_confidence=True)
+        class_id = classifier(features)
+        class_id, confidence = classifier(features, return_confidence=True)
     """
 
     def __init__(
         self,
-        model_path='model/keypoint_classifier/keypoint_classifier.tflite',
+        model_path="model/keypoint_classifier_vi/keypoint_classifier.tflite",
         num_threads=1,
         score_th=0.5,
         invalid_value=0,
@@ -31,7 +34,6 @@ class KeyPointClassifier(object):
             model_path=model_path,
             num_threads=num_threads,
         )
-
         self.interpreter.allocate_tensors()
         self.input_details = self.interpreter.get_input_details()
         self.output_details = self.interpreter.get_output_details()
@@ -42,10 +44,10 @@ class KeyPointClassifier(object):
 
         input_detail = self.input_details[0]
         output_detail = self.output_details[0]
-        self.input_dtype = input_detail['dtype']
-        self.output_dtype = output_detail['dtype']
-        self.num_classes = int(output_detail['shape'][-1])
-        self.input_dim = int(np.prod(input_detail['shape'][1:]))
+        self.input_dtype = input_detail["dtype"]
+        self.output_dtype = output_detail["dtype"]
+        self.num_classes = int(output_detail["shape"][-1])
+        self.input_dim = int(np.prod(input_detail["shape"][1:]))
 
         if self.input_dtype != np.float32 or self.output_dtype != np.float32:
             raise ValueError(
@@ -68,14 +70,14 @@ class KeyPointClassifier(object):
                 f"Expected {self.input_dim} features, got {len(landmark_list)}"
             )
 
-        input_tensor_index = self.input_details[0]['index']
+        input_tensor_index = self.input_details[0]["index"]
         self.interpreter.set_tensor(
             input_tensor_index,
             np.asarray([landmark_list], dtype=np.float32),
         )
         self.interpreter.invoke()
 
-        output_tensor_index = self.output_details[0]['index']
+        output_tensor_index = self.output_details[0]["index"]
         probabilities = np.squeeze(
             self.interpreter.get_tensor(output_tensor_index)
         ).astype(np.float32)
@@ -93,16 +95,14 @@ class KeyPointClassifier(object):
 
         if self.apply_softmax:
             probabilities = self._softmax(probabilities)
-
         return probabilities
 
     def predict(self, landmark_list, top_k=1):
         """Return ``(class_id, confidence)`` or a list for ``top_k > 1``."""
         probabilities = self.predict_proba(landmark_list)
-        order = np.argsort(probabilities)[::-1][:max(1, int(top_k))]
+        order = np.argsort(probabilities)[::-1][: max(1, int(top_k))]
         results = [
-            (int(index), float(probabilities[index]))
-            for index in order
+            (int(index), float(probabilities[index])) for index in order
         ]
         if int(top_k) == 1:
             return results[0]

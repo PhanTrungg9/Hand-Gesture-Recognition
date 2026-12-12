@@ -32,10 +32,8 @@ class RawDatasetTests(unittest.TestCase):
             dataset_path = str(Path(temp_dir) / "keypoint.csv")
             app.append_sample(
                 dataset_path,
-                "raw",
                 0,
                 landmarks,
-                features,
                 "Right",
                 "session-1",
             )
@@ -52,7 +50,6 @@ class RawDatasetTests(unittest.TestCase):
             X, y, groups, skipped, hand_counter = load_dataset(
                 dataset_path,
                 labels=["a"],
-                dataset_format="raw",
                 scale_mode="palm",
             )
 
@@ -72,15 +69,10 @@ class RawDatasetTests(unittest.TestCase):
             right_features = pre_process_landmark(
                 right, is_left=False, scale_mode="palm"
             )
-            left_features = pre_process_landmark(
-                left, is_left=True, scale_mode="palm"
-            )
             app.append_sample(
                 dataset_path,
-                "raw",
                 0,
                 left,
-                left_features,
                 "Left",
                 "session-left",
             )
@@ -88,7 +80,6 @@ class RawDatasetTests(unittest.TestCase):
             X, _, _, skipped, _ = load_dataset(
                 dataset_path,
                 labels=["a"],
-                dataset_format="raw",
                 scale_mode="palm",
             )
             self.assertEqual(skipped, [])
@@ -100,17 +91,14 @@ class RawDatasetTests(unittest.TestCase):
             dataset_path = str(Path(temp_dir) / "keypoint.csv")
             app.append_sample(
                 dataset_path,
-                "raw",
                 0,
                 landmarks,
-                pre_process_landmark(landmarks, is_left=False, scale_mode="palm"),
                 "Left",
                 "session-1",
             )
             X, y, groups, skipped, _, raw, is_left = load_dataset(
                 dataset_path,
                 labels=["a"],
-                dataset_format="raw",
                 scale_mode="palm",
                 return_raw=True,
             )

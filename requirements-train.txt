@@ -1,4 +1,4 @@
-# Offline training, dataset tools and notebooks.
+# Offline training and dataset tools.
 # Includes the runtime requirements.
 -r requirements.txt
 
@@ -7,4 +7,3 @@ scikit-learn
 pandas
 matplotlib
 seaborn
-jupyter
