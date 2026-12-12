@@ -1,0 +1,5 @@
+# Web API for the React frontend. Includes the desktop runtime.
+-r requirements.txt
+
+fastapi>=0.115
+uvicorn[standard]>=0.34
